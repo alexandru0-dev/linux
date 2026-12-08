@@ -91,6 +91,7 @@
 #include "p3s/anon.h"
 #include "p3s/memory.h"
 #include "swap.h"
+#include "p3s/swap.h"
 #include "p3s/mlock.h"
 #include <linux/p3s_user_pages.h>
 
@@ -5142,6 +5143,7 @@ vm_fault_t do_swap_page(struct vm_fault *vmf)
 		goto out_page;
 	} else if (folio != swapcache)
 		page = folio_page(folio, 0);
+	p3s_lru_add_drain(vma, folio);
 
 	folio_throttle_swaprate(folio, GFP_KERNEL);
 
