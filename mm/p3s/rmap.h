@@ -98,25 +98,60 @@ static inline void p3s_anon_rmap_range(const struct folio *folio,
 }
 
 /*
+ * p3s_anon_window - Unclamped start of the 16KB window that @pgoff belongs to
+ * @vma: 4KB compatibility VMA that can map anonymous folios
+ * @pgoff: Anonymous page offset, as in folio->index of an anonymous folio
+ *
+ * Linux 7.3 indexes every anonymous folio by linear_anon_page_index(), in
+ * process pages, also in MAP_PRIVATE file mappings and /dev/zero. The slices
+ * of a small folio share the index of the slice that faulted first. They lie
+ * in one 16KB window: of addresses in an anonymous VMA, of the file (see
+ * vma_slice_off()) otherwise. The result can be below vm_start or beyond
+ * vm_end, as a VMA split can leave part of the window to another VMA.
+ */
+static inline unsigned long p3s_anon_window(const struct vm_area_struct *vma,
+					    pgoff_t pgoff)
+{
+	/* Wraps for an index below the VMA; only its low bits and sum matter. */
+	unsigned long delta = pgoff - vma_start_anon_pgoff(vma);
+	unsigned long addr = vma->vm_start + (delta << PAGE_SHIFT_4KB);
+	unsigned long slice;
+
+	if (!vma->vm_ops && !vma->vm_file)
+		slice = addr >> PAGE_SHIFT_4KB;
+	else
+		slice = vma_slice_off(vma) + delta;
+
+	return addr - ((slice & P3S_SLICE_MASK) << PAGE_SHIFT_4KB);
+}
+
+/*
  * p3s_anon_rmap_skip - Check whether an anon rmap walk of @folio skips @vma
  * @vma: VMA found by the lookup that p3s_anon_rmap_range() widened
  * @folio: Folio being walked
- * @address: vma_address() of @folio in @vma; the start of the walk on return
+ * @address: vma_anon_address() of @folio in @vma; the start of the walk on
+ *           return
  *
- * In a 4KB anonymous VMA without a file, whose page offsets count 4KB
- * pages, the walk starts at the first address of @folio's window in @vma.
- * Return true if the widened lookup found a VMA that holds no part of
- * the window. Other mappings retain the address from vma_address().
+ * Start the walk at the first address of @folio's window in @vma, as slices
+ * before the one that set the index can map it too. Return true if the
+ * widened lookup found a VMA that holds no part of the window.
  */
 static inline bool p3s_anon_rmap_skip(const struct vm_area_struct *vma,
 				      const struct folio *folio,
 				      unsigned long *address)
 {
+	unsigned long win;
+
 	if (!vma_is_p3s_4k(vma) || folio_test_large(folio))
 		return false;
-	if (!vma->vm_ops && !vma->vm_file)
-		*address = vma_anon_slice_window(vma, folio_pgoff(folio));
-	return *address == -EFAULT;
+
+	win = p3s_anon_window(vma, folio_pgoff(folio));
+	if (win >= vma->vm_end || win + PAGE_SIZE_KERNEL <= vma->vm_start) {
+		*address = -EFAULT;
+		return true;
+	}
+	*address = max(win, vma->vm_start);
+	return false;
 }
 
 /*
@@ -296,22 +331,19 @@ static inline int p3s_madvise_folio_pte_batch(struct vm_area_struct *vma,
  * @pgoff: Index of the page (page_pgoff())
  * @addr: Virtual address the page is mapped at
  *
- * In a 4KB anonymous VMA without a file, the index of a small folio is
- * that of the slice that faulted first, and its other slices are mapped in
- * the same 16KB window, so compare the windows. Elsewhere, including
- * private mappings of /dev/zero, whose folios are indexed by file page,
- * the index must match linear_page_index() exactly.
+ * In a 4KB VMA, the index of a small folio is that of the slice that faulted
+ * first, and its other slices are mapped in the same 16KB window, so compare
+ * the windows. Elsewhere the index must match exactly.
  */
 static inline bool vma_anon_index_matches(const struct vm_area_struct *vma,
 					  pgoff_t pgoff, unsigned long addr)
 {
-	unsigned long first;
+	pgoff_t index = __linear_anon_page_index(vma, addr);
 
-	if (!vma_is_p3s_4k(vma) || vma->vm_ops || vma->vm_file)
-		return pgoff == vma_linear_page_index(vma, addr);
+	if (!vma_is_p3s_4k(vma))
+		return pgoff == index;
 
-	first = vma->vm_start + ((pgoff - vma->vm_pgoff) << PAGE_SHIFT_4KB);
-	return (first & PAGE_MASK_KERNEL) == (addr & PAGE_MASK_KERNEL);
+	return p3s_anon_window(vma, pgoff) == p3s_anon_window(vma, index);
 }
 
 #endif /* __MM_P3S_RMAP_H */
