@@ -1145,7 +1145,7 @@ static int lookup_node(struct mm_struct *mm, unsigned long addr)
 	struct page *p = NULL;
 	int ret;
 
-	ret = get_user_pages_fast(addr & PAGE_MASK, 1, 0, &p);
+	ret = p3s_get_user_slice_page(addr & PAGE_MASK, 0, &p);
 	if (ret > 0) {
 		ret = page_to_nid(p);
 		put_page(p);

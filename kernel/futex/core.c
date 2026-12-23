@@ -602,13 +602,13 @@ again:
 	if (unlikely(should_fail_futex(true)))
 		return -EFAULT;
 
-	err = get_user_pages_fast((unsigned long)uaddr, 1, FOLL_WRITE, &page);
+	err = p3s_get_user_slice_page((unsigned long)uaddr, FOLL_WRITE, &page);
 	/*
 	 * If write access is not required (eg. FUTEX_WAIT), try
 	 * and get read-only access.
 	 */
 	if (err == -EFAULT && rw == FUTEX_READ) {
-		err = get_user_pages_fast((unsigned long)uaddr, 1, 0, &page);
+		err = p3s_get_user_slice_page((unsigned long)uaddr, 0, &page);
 		ro = 1;
 	}
 	if (err < 0)

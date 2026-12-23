@@ -3407,6 +3407,8 @@ long pin_user_pages_remote(struct mm_struct *mm,
 			   unsigned int gup_flags, struct page **pages,
 			   int *locked);
 
+#include <linux/p3s/gup.h>
+
 /*
  * Retrieves a single page alongside its VMA. Does not support FOLL_NOWAIT.
  */
@@ -3422,7 +3424,7 @@ static inline struct page *get_user_page_vma_remote(struct mm_struct *mm,
 	if (WARN_ON_ONCE(unlikely(gup_flags & FOLL_NOWAIT)))
 		return ERR_PTR(-EINVAL);
 
-	got = get_user_pages_remote(mm, addr, 1, gup_flags, &page, NULL);
+	got = p3s_get_user_slice_page_locked(mm, addr, gup_flags, &page);
 
 	if (got < 0)
 		return ERR_PTR(got);

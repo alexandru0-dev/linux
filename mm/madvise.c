@@ -1492,7 +1492,7 @@ static int madvise_inject_error(struct madvise_behavior *madv_behavior)
 		struct page *page;
 		int ret;
 
-		ret = get_user_pages_fast(start, 1, 0, &page);
+		ret = p3s_get_user_slice_page(start, 0, &page);
 		if (ret != 1)
 			return ret;
 		pfn = page_to_pfn(page);

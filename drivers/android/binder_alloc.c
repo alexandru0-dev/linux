@@ -249,8 +249,8 @@ static struct page *binder_page_lookup(struct binder_alloc *alloc,
 	 */
 	mmap_read_lock(mm);
 	if (binder_alloc_is_mapped(alloc))
-		npages = get_user_pages_remote(mm, addr, 1, FOLL_NOFAULT,
-					       &page, NULL);
+		npages = p3s_get_user_slice_page_locked(mm, addr, FOLL_NOFAULT,
+							&page);
 	mmap_read_unlock(mm);
 
 	return npages > 0 ? page : NULL;

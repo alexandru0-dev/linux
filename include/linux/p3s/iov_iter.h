@@ -8,6 +8,7 @@
 #include <linux/slab.h>
 #include <linux/sched.h>
 #include <linux/uaccess.h>
+#include <linux/p3s/gup.h>
 #include <linux/p3s/mm.h>
 
 /* want_pages_array() with one entry per page of the current process. */
@@ -64,16 +65,6 @@ static inline void p3s_release_user_pages(struct page **pages, long nr,
 
 	for (i = 0; i < nr; i++)
 		p3s_release_user_page(pages[i], pin);
-}
-
-static inline long p3s_gup_remote(struct mm_struct *mm, unsigned long start,
-				  unsigned long nr, unsigned int gup_flags,
-				  bool pin, struct page **pages, int *locked)
-{
-	if (pin)
-		return pin_user_pages_remote(mm, start, nr, gup_flags, pages,
-					     locked);
-	return get_user_pages_remote(mm, start, nr, gup_flags, pages, locked);
 }
 
 /*
@@ -217,6 +208,9 @@ static inline ssize_t p3s_get_user_slice_pages(struct mm_struct *mm,
 	int locked = 0, retries = 0;
 	long ret = 0, used;
 
+	if (!maxsize || !maxpages)
+		return -EINVAL;
+
 	/* GUP untags the address, and the slice lookups need it untagged too. */
 	addr = untagged_addr(addr);
 	run.offset = addr & ~PAGE_MASK_4KB;
@@ -250,8 +244,8 @@ static inline ssize_t p3s_get_user_slice_pages(struct mm_struct *mm,
 		}
 
 		/* Let faults drop mmap_lock, but retry only a few times. */
-		ret = p3s_gup_remote(mm, va, chunk, gup_flags, pin, slots,
-				     retries < 3 ? &locked : NULL);
+		ret = p3s_gup_4k_remote(mm, va, chunk, gup_flags, pin, slots,
+					retries < 3 ? &locked : NULL);
 		if (!locked) {
 			/*
 			 * A fault dropped mmap_lock, so the slice lookups would

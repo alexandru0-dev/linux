@@ -313,8 +313,8 @@ __update_ref_ctr(struct vm_area_struct *vma, unsigned long vaddr, short d)
 	if (!vaddr || !d)
 		return -EINVAL;
 
-	ret = get_user_pages_remote(vma->vm_mm, vaddr, 1,
-				    FOLL_WRITE, &page, NULL);
+	ret = p3s_get_user_slice_page_locked(vma->vm_mm, vaddr, FOLL_WRITE,
+					     &page);
 	if (unlikely(ret <= 0)) {
 		/*
 		 * We are asking for 1 page. If get_user_pages_remote() fails,
@@ -531,7 +531,7 @@ int uprobe_write(struct arch_uprobe *auprobe, struct vm_area_struct *vma,
 		gup_flags |= FOLL_WRITE | FOLL_SPLIT_PMD;
 
 retry:
-	ret = get_user_pages_remote(mm, vaddr, 1, gup_flags, &page, NULL);
+	ret = p3s_get_user_slice_page_locked(mm, vaddr, gup_flags, &page);
 	if (ret <= 0)
 		goto out;
 	folio = page_folio(page);
@@ -2448,7 +2448,8 @@ static int is_trap_at_addr(struct vm_area_struct *vma, unsigned long vaddr)
 	if (likely(result == 0))
 		goto out;
 
-	result = get_user_pages(vaddr, 1, FOLL_FORCE, &page);
+	result = p3s_get_user_slice_page_locked(vma->vm_mm, vaddr, FOLL_FORCE,
+						&page);
 	if (result < 0)
 		return result;
 

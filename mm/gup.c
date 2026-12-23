@@ -2594,6 +2594,45 @@ static bool is_valid_gup_args(struct page **pages, int *locked,
 	return true;
 }
 
+#ifdef CONFIG_ARM64_PER_PROCESS_PAGE_SIZE
+static long __p3s_gup_4k(struct mm_struct *mm, unsigned long start,
+			 unsigned long nr_pages, unsigned int gup_flags,
+			 unsigned int extra_flags, struct page **pages,
+			 int *locked)
+{
+	int local_locked = 1;
+
+	if (!is_valid_gup_args(pages, NULL, &gup_flags, extra_flags))
+		return -EINVAL;
+
+	return __gup_longterm_locked(mm, start, nr_pages, pages,
+				     locked ? locked : &local_locked,
+				     gup_flags);
+}
+
+long p3s_gup_4k_remote(struct mm_struct *mm, unsigned long start,
+		       unsigned long nr_pages, unsigned int gup_flags,
+		       bool pin, struct page **pages, int *locked)
+{
+	unsigned int extra_flags = (pin ? FOLL_PIN : 0) | FOLL_TOUCH |
+				   FOLL_REMOTE | (locked ? FOLL_UNLOCKABLE : 0);
+
+	return __p3s_gup_4k(mm, start, nr_pages, gup_flags, extra_flags,
+			    pages, locked);
+}
+EXPORT_SYMBOL_GPL(p3s_gup_4k_remote);
+
+int p3s_get_user_slice_page_4k(unsigned long addr, unsigned int gup_flags,
+			       struct page **page)
+{
+	int locked = 0;
+
+	return __p3s_gup_4k(current->mm, addr, 1, gup_flags,
+			    FOLL_TOUCH | FOLL_UNLOCKABLE, page, &locked);
+}
+EXPORT_SYMBOL_GPL(p3s_get_user_slice_page_4k);
+#endif /* CONFIG_ARM64_PER_PROCESS_PAGE_SIZE */
+
 #ifdef CONFIG_MMU
 /**
  * get_user_pages_remote() - pin user pages in memory

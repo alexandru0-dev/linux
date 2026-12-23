@@ -162,9 +162,8 @@ static struct page *get_arg_page(struct linux_binprm *bprm, unsigned long pos,
 	 * We are doing an exec().  'current' is the process
 	 * doing the exec and 'mm' is the new process's mm.
 	 */
-	ret = get_user_pages_remote(mm, pos, 1,
-			write ? FOLL_WRITE : 0,
-			&page, NULL);
+	ret = p3s_get_user_slice_page_locked(mm, pos, write ? FOLL_WRITE : 0,
+					     &page);
 	mmap_read_unlock(mm);
 	if (ret <= 0)
 		return NULL;
