@@ -27,6 +27,7 @@
 
 #include "internal.h"
 #include "swap.h"
+#include "p3s/gup.h"
 #include <linux/p3s_user_pages.h>
 
 static inline void sanity_check_pinned_pages(struct page **pages,
@@ -2509,6 +2510,43 @@ static long check_and_migrate_movable_folios(unsigned long nr_folios,
 }
 #endif /* CONFIG_MIGRATION */
 
+static long __gup_longterm_locked_common(struct mm_struct *mm,
+					 unsigned long start,
+					 unsigned long nr_pages,
+					 struct page **pages,
+					 int *locked,
+					 unsigned int gup_flags,
+					 bool p3s_native)
+{
+	unsigned int flags;
+	long rc, nr_pinned_pages;
+
+	if (!(gup_flags & FOLL_LONGTERM))
+		return p3s_native ?
+			p3s_gup_locked(mm, start, nr_pages, pages, locked,
+				       gup_flags) :
+			__get_user_pages_locked(mm, start, nr_pages, pages,
+						locked, gup_flags);
+
+	flags = memalloc_pin_save();
+	do {
+		nr_pinned_pages = p3s_native ?
+			p3s_gup_locked(mm, start, nr_pages, pages, locked,
+				       gup_flags) :
+			__get_user_pages_locked(mm, start, nr_pages, pages,
+						locked, gup_flags);
+		if (nr_pinned_pages <= 0) {
+			rc = nr_pinned_pages;
+			break;
+		}
+
+		/* FOLL_LONGTERM implies FOLL_PIN */
+		rc = check_and_migrate_movable_pages(nr_pinned_pages, pages);
+	} while (rc == -EAGAIN);
+	memalloc_pin_restore(flags);
+	return rc ? rc : nr_pinned_pages;
+}
+
 /*
  * __gup_longterm_locked() is a wrapper for __get_user_pages_locked which
  * allows us to process the FOLL_LONGTERM flag.
@@ -2520,28 +2558,8 @@ static long __gup_longterm_locked(struct mm_struct *mm,
 				  int *locked,
 				  unsigned int gup_flags)
 {
-	unsigned int flags;
-	long rc, nr_pinned_pages;
-
-	if (!(gup_flags & FOLL_LONGTERM))
-		return __get_user_pages_locked(mm, start, nr_pages, pages,
-					       locked, gup_flags);
-
-	flags = memalloc_pin_save();
-	do {
-		nr_pinned_pages = __get_user_pages_locked(mm, start, nr_pages,
-							  pages, locked,
-							  gup_flags);
-		if (nr_pinned_pages <= 0) {
-			rc = nr_pinned_pages;
-			break;
-		}
-
-		/* FOLL_LONGTERM implies FOLL_PIN */
-		rc = check_and_migrate_movable_pages(nr_pinned_pages, pages);
-	} while (rc == -EAGAIN);
-	memalloc_pin_restore(flags);
-	return rc ? rc : nr_pinned_pages;
+	return __gup_longterm_locked_common(mm, start, nr_pages, pages,
+					    locked, gup_flags, true);
 }
 
 /*
@@ -2605,9 +2623,9 @@ static long __p3s_gup_4k(struct mm_struct *mm, unsigned long start,
 	if (!is_valid_gup_args(pages, NULL, &gup_flags, extra_flags))
 		return -EINVAL;
 
-	return __gup_longterm_locked(mm, start, nr_pages, pages,
-				     locked ? locked : &local_locked,
-				     gup_flags);
+	return __gup_longterm_locked_common(mm, start, nr_pages, pages,
+					    locked ? locked : &local_locked,
+					    gup_flags, false);
 }
 
 long p3s_gup_4k_remote(struct mm_struct *mm, unsigned long start,
@@ -2701,9 +2719,8 @@ long get_user_pages_remote(struct mm_struct *mm,
 			       FOLL_TOUCH | FOLL_REMOTE))
 		return -EINVAL;
 
-	return __get_user_pages_locked(mm, start, nr_pages, pages,
-				       locked ? locked : &local_locked,
-				       gup_flags);
+	return p3s_gup_locked(mm, start, nr_pages, pages,
+			      locked ? locked : &local_locked, gup_flags);
 }
 EXPORT_SYMBOL(get_user_pages_remote);
 
@@ -2739,8 +2756,8 @@ long get_user_pages(unsigned long start, unsigned long nr_pages,
 	if (!is_valid_gup_args(pages, NULL, &gup_flags, FOLL_TOUCH))
 		return -EINVAL;
 
-	return __get_user_pages_locked(current->mm, start, nr_pages, pages,
-				       &locked, gup_flags);
+	return p3s_gup_locked(current->mm, start, nr_pages, pages, &locked,
+			      gup_flags);
 }
 EXPORT_SYMBOL(get_user_pages);
 
@@ -2768,8 +2785,8 @@ long get_user_pages_unlocked(unsigned long start, unsigned long nr_pages,
 			       FOLL_TOUCH | FOLL_UNLOCKABLE))
 		return -EINVAL;
 
-	return __get_user_pages_locked(current->mm, start, nr_pages, pages,
-				       &locked, gup_flags);
+	return p3s_gup_locked(current->mm, start, nr_pages, pages, &locked,
+			      gup_flags);
 }
 EXPORT_SYMBOL(get_user_pages_unlocked);
 
@@ -3290,8 +3307,8 @@ static int gup_fast_fallback(unsigned long start, unsigned long nr_pages,
 	if (!(gup_flags & FOLL_FAST_ONLY))
 		might_lock_read(&current->mm->mmap_lock);
 
-	start = untagged_addr(start) & PAGE_MASK;
-	if (check_shl_overflow(nr_pages, PAGE_SHIFT, &len) ||
+	start = untagged_addr(start) & PAGE_MASK_KERNEL;
+	if (check_shl_overflow(nr_pages, PAGE_SHIFT_KERNEL, &len) ||
 	    check_add_overflow(start, len, &end))
 		return -EOVERFLOW;
 	if (end > TASK_SIZE_MAX)
@@ -3302,7 +3319,7 @@ static int gup_fast_fallback(unsigned long start, unsigned long nr_pages,
 		return nr_pinned;
 
 	/* Slow path: try to get the remaining pages with get_user_pages */
-	start += nr_pinned << PAGE_SHIFT;
+	start += nr_pinned << PAGE_SHIFT_KERNEL;
 	pages += nr_pinned;
 	ret = __gup_longterm_locked(current->mm, start, nr_pages - nr_pinned,
 				    pages, &locked,
